@@ -1170,22 +1170,26 @@ function render_frame(){
           else if(page===3) page_buf[x]|=0x0F;
         }
       }
-      /* 大号 PRESS OK 圆角框 x33-94 y41-55 */
-      if((page===5||page===6)&&boot_warm>=8&&(boot_flash&8)){
-        if(page===5){
-          for(let i=34;i<=93;i++) page_buf[i]|=0x02;
-          for(let y=42;y<=47;y++){
-            page_buf[33]|=(1<<(y-40));
-            page_buf[94]|=(1<<(y-40));
+      /* 按钮 x8-69 y40-54（左移，右侧显示激活状态） */
+      if((page===5||page===6)&&boot_warm>=8){
+        if(boot_flash&8){
+          if(page===5){
+            for(let i=9;i<=68;i++) page_buf[i]|=0x01;
+            for(let y=41;y<=47;y++){
+              page_buf[8]|=(1<<(y-40));
+              page_buf[69]|=(1<<(y-40));
+            }
+          }else{
+            for(let y=48;y<=54;y++){
+              page_buf[8]|=(1<<(y-48));
+              page_buf[69]|=(1<<(y-48));
+            }
+            for(let i=9;i<=68;i++) page_buf[i]|=0x40;
           }
-        }else{
-          for(let y=48;y<=54;y++){
-            page_buf[33]|=(1<<(y-48));
-            page_buf[94]|=(1<<(y-48));
-          }
-          for(let i=34;i<=93;i++) page_buf[i]|=0x80;
+          draw_text_at(page,15,44,"PRESS OK");
         }
-        draw_text_at(page,40,45,"PRESS OK");
+        /* 云端模拟器固定为已激活（不含激活流程） */
+        draw_text_at(page,82,44,"ACTIVE");
       }
       paintPage(page);
       continue;
@@ -1341,7 +1345,7 @@ function render_frame(){
         if(t<=3) dy=-6+t*2;
         else if(t===4) dy=1;
         if(go_txt[k]===" ") continue;
-        draw_char_at(page,37+k*6,10+dy,go_txt[k]);
+        draw_char_at(page,37+k*6,12+dy,go_txt[k]);
       }
       if(game_over_flash>=36&&((game_over_flash%20)<14)){
         if(page===3||page===4) blit_sprite(page,55,24,REFRESH_ICON);
