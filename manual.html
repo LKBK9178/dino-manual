@@ -638,7 +638,7 @@ const FONT5x7=[
  [0x7F,0x09,0x09,0x09,0x01],[0x3E,0x41,0x49,0x49,0x7A],[0x7F,0x08,0x08,0x08,0x7F],
  [0x00,0x41,0x7F,0x41,0x00],[0x22,0x41,0x41,0x41,0x3F],[0x7F,0x08,0x14,0x22,0x41],
  [0x7F,0x40,0x40,0x40,0x40],[0x7F,0x02,0x0C,0x02,0x7F],[0x7F,0x04,0x08,0x10,0x7F],
- [0x3E,0x41,0x41,0x41,0x3E],[0x7F,0x09,0x09,0x09,0x06],[0x3E,0x41,0x41,0x45,0x3B],
+ [0x3E,0x41,0x41,0x41,0x3E],[0x7F,0x09,0x09,0x09,0x06],[0x3E,0x41,0x41,0x71,0x3E],
  [0x7F,0x09,0x19,0x29,0x46],[0x46,0x49,0x49,0x49,0x31],[0x01,0x01,0x7F,0x01,0x01],
  [0x3F,0x40,0x40,0x40,0x3F],[0x1F,0x20,0x40,0x20,0x1F],[0x3F,0x40,0x38,0x40,0x3F],
  [0x63,0x14,0x08,0x14,0x63],[0x07,0x08,0x70,0x08,0x07],[0x61,0x51,0x49,0x45,0x43],
@@ -705,6 +705,8 @@ let ok_hold_time=0;
 let prev_ok=0, prev_up=0, prev_down=0, prev_left=0, prev_right=0;
 let game_over_flash=0;
 let boot_flash=0;
+let boot_warm=0;
+let boot_anim=0;
 let special_state=0, special_rem=0, cycle_tenths=0, cycle_target=1800;
 let go_snapshot=[]; for(let i=0;i<MAX_CACTI;i++) go_snapshot.push({type:0,x:0,active:0});
 let go_dino_pose=0, go_run_frame=0, go_jump_frame=0, record_played=0;
@@ -864,21 +866,88 @@ function draw_text_4x6(x, s, page){
       const row=g[i];
       for(let j=0;j<4&&x+j<SCREEN_W;j++){
         if(!(row&(0x08>>j))) continue;
-        if(i===0){ if(page===6) page_buf[x+j]|=0x80; }
-        else { if(page===7) page_buf[x+j]|=(1<<(i-1)); }
+        if(i===0){ if(page===6) page_buf[x+j]|=0x40; }
+        else if(i===1){ if(page===6) page_buf[x+j]|=0x80; }
+        else { if(page===7) page_buf[x+j]|=(1<<(i-2)); }
       }
     }
     x+=5;
   }
 }
+/* 开机动画：2x放大字形 / 掉落缓动 / TINY-DINO 字标（main.c 原样） */
+function put_px_page(page,x,y){
+  if(x<0||x>127||y<0||y>63) return;
+  if((y>>3)!==page) return;
+  page_buf[x]|=(1<<(y&7));
+}
+function draw_glyph_2x(page,x,y,idx){
+  if(idx>37) return;
+  const g=FONT5x7[idx];
+  for(let c=0;c<5;c++){
+    const col=g[c];
+    if(!col) continue;
+    for(let r=0;r<7;r++){
+      if(!(col&(1<<r))) continue;
+      const bx=x+c*2, by=y+r*2;
+      put_px_page(page,bx,by); put_px_page(page,bx+1,by);
+      put_px_page(page,bx,by+1); put_px_page(page,bx+1,by+1);
+    }
+  }
+}
+function logo_dy(t){
+  if(t>10) return 0;
+  if(t<=8){ const k=8-t; return -Math.trunc(14*k*k/64); }
+  return (t===9)?2:1;
+}
+/* 任意y起点5x7文字（跨页，供开机大按钮） */
+function draw_text_at(page,x,y,s){
+  for(const ch of s){
+    const idx=char_to_font(ch);
+    if(idx<=37){
+      const g=FONT5x7[idx];
+      for(let c=0;c<5;c++){
+        for(let r=0;r<7;r++){
+          if(g[c]&(1<<r)) put_px_page(page,x+c,y+r);
+        }
+      }
+    }
+    x+=6;
+  }
+}
+const LOGO_IDX=[29,18,23,34,37,13,18,23,24];
 function draw_score(score){
-  let x=SCREEN_W-5*6, started=0;
+  let x=96, started=0;
   for(let d=4;d>=0;d--){
     const digit=Math.floor(score/POW10[d])%10;
     if(digit===0&&!started&&d>0){ x+=6; continue; }
     started=1;
-    blit_char(x, digit);
+    draw_char_at(0, x, 2, String(digit));
     x+=6;
+  }
+}
+/* 任意y起点单个5x7字符跨页写（main.c draw_char_at） */
+function draw_char_at(page,x,y,ch){
+  const idx=char_to_font(ch);
+  if(idx>37) return;
+  const g=FONT5x7[idx];
+  for(let c=0;c<5;c++){
+    for(let r=0;r<7;r++){
+      if(g[c]&(1<<r)) put_px_page(page,x+c,y+r);
+    }
+  }
+}
+/* 全局1px细边框+四角2px斜切（main.c draw_frame_border） */
+function draw_frame_border(page){
+  if(page===0){
+    page_buf[0]|=0xFC; page_buf[1]|=0x06; page_buf[2]|=0x02;
+    for(let i=2;i<=125;i++) page_buf[i]|=0x01;
+    page_buf[125]|=0x02; page_buf[126]|=0x06; page_buf[127]|=0xFC;
+  }else if(page===7){
+    page_buf[0]|=0x3F; page_buf[1]|=0x60; page_buf[2]|=0x40;
+    for(let i=2;i<=125;i++) page_buf[i]|=0x80;
+    page_buf[125]|=0x40; page_buf[126]|=0x60; page_buf[127]|=0x3F;
+  }else{
+    page_buf[0]|=0xFF; page_buf[127]|=0xFF;
   }
 }
 /* 中文字形（chinese_font.h blit_zh / blit_zh_small 原样） */
@@ -1007,7 +1076,7 @@ function update_game(){
   for(let i=0;i<MAX_CACTI;i++){
     if(cacti[i].active){ active_count++; if(cacti[i].x>rightmost_x) rightmost_x=cacti[i].x; }
   }
-  let min_gap=35+(speed_q8>>6);
+  let min_gap=40+(speed_q8>>6);
   if(special_state===2) min_gap+=45;
   if(active_count<MAX_CACTI&&rightmost_x<(SCREEN_W-min_gap)) spawn_cactus();
   cloud_tick=(cloud_tick+1)&0xFF;
@@ -1017,7 +1086,7 @@ function update_game(){
       cloud_x[i]--;
       if(cloud_x[i]<-18){
         cloud_x[i]=SCREEN_W+(JOY_random()%40);
-        cloud_y[i]=JOY_random()%16;
+        cloud_y[i]=2+JOY_random()%12;
         cloud_type[i]=((JOY_random()%100)<70)?0:1;
       }
     }
@@ -1042,6 +1111,24 @@ function render_frame(){
     for(let i=0;i<SCREEN_W;i++) page_buf[i]=0;
     /* ===== 开机画面（main.c boot_screen 原样）：全屏LOGO+边框+PRESS OK ===== */
     if(state===STATE_BOOT){
+      if(boot_warm<8){
+        /* 描边阶段：顶边→右竖→底边→左竖，路径总长 368 */
+        const prog=8+boot_warm*50, y0=page<<3;
+        for(let r=0;r<8;r++){
+          const y=y0+r;
+          if(y<1||y>62) continue;
+          const bit=1<<r;
+          if(prog>=122&&y<=1+(prog-122)){ page_buf[126]|=bit; page_buf[127]|=bit; }
+          if(prog>=306&&y>=62-(prog-306)){ page_buf[0]|=bit; page_buf[1]|=bit; }
+        }
+        if(page===0){
+          for(let x=3;x<=124;x++) if(x<=3+prog) page_buf[x]|=0x03;
+        }
+        if(page===7&&prog>=184){
+          const lim=124-(prog-184);
+          for(let x=3;x<=124;x++) if(x>=lim) page_buf[x]|=0xC0;
+        }
+      }else{
       page_buf[0]=0xFF; page_buf[1]=0xFF; page_buf[126]=0xFF; page_buf[127]=0xFF;
       if(page===0){
         page_buf[0]&=~0x07; page_buf[1]&=~0x03; page_buf[2]&=~0x01;
@@ -1055,30 +1142,50 @@ function render_frame(){
         page_buf[2]|=0x30; page_buf[125]|=0x30;
         for(let i=3;i<125;i++) page_buf[i]|=0xC0;
       }
-      if(page===0||page===1){
-        blit_sprite(page,12,2,CLOUD_2);
-        blit_sprite(page,92,4,CLOUD_3);
       }
-      if(page===2) draw_text(40,"DINO RUN");
-      if(page===4||page===5){
-        blit_sprite(page,28,GROUND_Y-16,(boot_flash&1)?DINO_RUN2:DINO_RUN1);
-      }
-      if(page===6){
-        for(let i=0;i<SCREEN_W;i++) page_buf[i]=0x01;
-      }
-      if(page===6||page===7){
-        if(boot_flash&8){
-          if(page===6){
-            page_buf[43]|=0x80;
-            for(let i=44;i<=83;i++) page_buf[i]|=0x40;
-            page_buf[84]|=0x80;
+      /* TINY-DINO 2x字标：前250帧掉落/稳定，250帧起逐个上飞消失 */
+      if(page<=3){
+        for(let k=0;k<9;k++){
+          let dy;
+          if(boot_anim<115){
+            const t=boot_anim-(4+k*2);
+            if(t<0) continue;
+            dy=logo_dy(t);
           }else{
-            page_buf[43]|=0x1F;
-            for(let i=44;i<=83;i++) page_buf[i]|=0x20;
-            page_buf[84]|=0x1F;
+            const t=boot_anim-(115+k*2);
+            if(t>=7) continue;
+            dy=(t<0)?0:-(t*3);
           }
-          draw_text_4x6(44,"PRESS OK",page);
+          draw_glyph_2x(page,7+k*13,12+dy,LOGO_IDX[k]);
         }
+      }
+      /* 扫光竖条 anim32-42 */
+      if(boot_warm>=8&&boot_anim>=32&&boot_anim<=42){
+        const sx=6+(boot_anim-32)*12;
+        for(let k=0;k<2;k++){
+          const x=sx+k;
+          if(x<2||x>125) continue;
+          if(page===1) page_buf[x]|=0xF8;
+          else if(page===2) page_buf[x]|=0xFF;
+          else if(page===3) page_buf[x]|=0x0F;
+        }
+      }
+      /* 大号 PRESS OK 圆角框 x33-94 y41-55 */
+      if((page===5||page===6)&&boot_warm>=8&&(boot_flash&8)){
+        if(page===5){
+          for(let i=34;i<=93;i++) page_buf[i]|=0x02;
+          for(let y=42;y<=47;y++){
+            page_buf[33]|=(1<<(y-40));
+            page_buf[94]|=(1<<(y-40));
+          }
+        }else{
+          for(let y=48;y<=54;y++){
+            page_buf[33]|=(1<<(y-48));
+            page_buf[94]|=(1<<(y-48));
+          }
+          for(let i=34;i<=93;i++) page_buf[i]|=0x80;
+        }
+        draw_text_at(page,40,45,"PRESS OK");
       }
       paintPage(page);
       continue;
@@ -1094,75 +1201,94 @@ function render_frame(){
       if(p2+2<128) page_buf[p2+2]|=0x04;
     }
     if(state===STATE_SETTINGS){
-      if(page===0||page===1) draw_zh(page,46,0,[0,1]);
-      if(page===2||page===3){
-        draw_zh(page,2,16,[2,3]);
-        draw_zh(page,44,16,[4,5]);
-        draw_zh(page,86,16,[6,7]);
+      if(page<=2) draw_zh(page,48,2,[0,1]);
+      if(page>=2&&page<=4){
+        draw_zh(page,6,18,[2,3]);
+        draw_zh(page,48,18,[4,5]);
+        draw_zh(page,90,18,[6,7]);
       }
-      if(page===4){
-        if(settings_sel===0){ draw_text(0,">"); draw_text(32,"<"); }
-        blit_char(16,temp_brightness);
-        if(settings_sel===1){ draw_text(42,">"); draw_text(74,"<"); }
-        blit_char(58,temp_volume);
-        if(settings_sel===2){ draw_text(84,">"); draw_text(116,"<"); }
-        draw_text(98,"OK");
+      if(page===4||page===5){
+        if(settings_sel===0){ draw_text_at(page,4,34,">"); draw_text_at(page,34,34,"<"); }
+        draw_char_at(page,19,34,String(temp_brightness));
+        if(settings_sel===1){ draw_text_at(page,46,34,">"); draw_text_at(page,76,34,"<"); }
+        draw_char_at(page,61,34,String(temp_volume));
+        if(settings_sel===2){ draw_text_at(page,88,34,">"); draw_text_at(page,118,34,"<"); }
+        draw_text_at(page,100,34,"OK");
       }
       if(page===5){
-        let ls,le;
-        if(settings_sel===0){ ls=2; le=36; }
-        else if(settings_sel===1){ ls=44; le=78; }
-        else { ls=86; le=120; }
-        for(let i=ls;i<=le;i++) page_buf[i]|=0x04;
+        let ls;
+        if(settings_sel===0) ls=6;
+        else if(settings_sel===1) ls=48;
+        else ls=90;
+        for(let i=ls;i<ls+32;i++) page_buf[i]|=0x10;
       }
-      if(page===6) draw_text(46,"Q-3");
+      if(page===6) draw_text_at(page,55,48,"Q-3");
     }else if(state===STATE_SETTINGS_DIALOG){
-      if(page===0||page===1){
-        for(let i=0;i<5;i++) blit_zh_small(page,34+i*11,1,i);
+      /* 标题 y2-17；选项1+2 并排 y18-33；选项3 y36-51 */
+      if(page<=2){
+        for(let i=0;i<5;i++) blit_zh_small(page,36+i*11,2,i);
       }
-      if(page===2){
-        if(dialog_sel===0) page_buf[14]=0xFF;
-        for(let i=0;i<4;i++) blit_zh_small(page,30+i*11,16,i<2?i:(i===2?3:4));
+      if(page>=2&&page<=4){
+        const o1=[0,1,3,4], o2=[5,6,3,4];
+        for(let i=0;i<4;i++) blit_zh_small(page,10+i*11,18,o1[i]);
+        for(let i=0;i<4;i++) blit_zh_small(page,74+i*11,18,o2[i]);
       }
-      if(page===3||page===4){
-        if(dialog_sel===1) page_buf[14]=0xFF;
-        for(let i=0;i<4;i++) blit_zh_small(page,30+i*11,30,i<2?5+i:3+(i-2));
+      if(page>=4&&page<=6){
+        const o3=[7,8,9,10];
+        for(let i=0;i<4;i++) blit_zh_small(page,42+i*11,36,o3[i]);
       }
-      if(page===5||page===6){
-        if(dialog_sel===2) page_buf[14]=0xFF;
-        for(let i=0;i<4;i++) blit_zh_small(page,30+i*11,44,7+i);
+      /* 选中指示：文字左侧 2px 竖条 */
+      if(page>=2&&page<=4){
+        const y0=page<<3;
+        for(let r=0;r<8;r++){
+          const y=y0+r;
+          if(y<18||y>33) continue;
+          const bit=1<<r;
+          if(dialog_sel===0){ page_buf[5]|=bit; page_buf[6]|=bit; }
+          else if(dialog_sel===1){ page_buf[69]|=bit; page_buf[70]|=bit; }
+        }
+      }
+      if(page>=4&&page<=6&&dialog_sel===2){
+        const y0=page<<3;
+        for(let r=0;r<8;r++){
+          const y=y0+r;
+          if(y<36||y>51) continue;
+          const bit=1<<r;
+          page_buf[37]|=bit; page_buf[38]|=bit;
+        }
       }
     }else if(state===STATE_RESTORE){
-      if(page===2||page===3){
+      if(page>=2&&page<=4){
         for(let i=0;i<6;i++) blit_zh_small(page,30+i*11,18,11+i);
       }
-      if(page===5){
+      if(page>=5&&page<=7){
         for(let i=0;i<2;i++) blit_zh_small(page,20+i*11,40,15+i);
         for(let i=0;i<2;i++) blit_zh_small(page,84+i*11,40,7+i);
       }
       if(page===6){
-        if(restore_sel===0){ for(let i=18;i<46;i++) page_buf[i]|=0x10; }
-        else { for(let i=82;i<110;i++) page_buf[i]|=0x10; }
+        if(restore_sel===0){ for(let i=20;i<42;i++) page_buf[i]|=0x10; }
+        else { for(let i=84;i<106;i++) page_buf[i]|=0x10; }
       }
     }
     if(state===STATE_SETTINGS||state===STATE_SETTINGS_DIALOG||state===STATE_RESTORE){
+      draw_frame_border(page);
       paintPage(page);
       continue;
     }
     if(page===0){
       if(state===STATE_PLAYING||state===STATE_GAMEOVER){
         if(special_state!==0){
-          if(!(special_state===1&&((Math.floor(score_tenths/40))&1))) blit_char(90,29);
+          if(!(special_state===1&&((Math.floor(score_tenths/40))&1))) draw_char_at(0,90,2,"T");
         }
         draw_score(Math.floor(score_tenths/10));
       }
       if(high_score>0&&state!==STATE_PLAYING){
-        draw_text(0,"HI");
-        let x=12, hs=high_score, started=0;
+        draw_text_at(0,4,2,"HI");
+        let x=16, hs=high_score, started=0;
         for(let d=4;d>=0;d--){
           const digit=Math.floor(hs/POW10[d])%10;
           if(digit===0&&!started&&d>0){ x+=6; continue; }
-          started=1; blit_char(x,digit); x+=6;
+          started=1; draw_char_at(0,x,2,String(digit)); x+=6;
         }
       }
     }
@@ -1192,7 +1318,7 @@ function render_frame(){
       const obs=(state===STATE_GAMEOVER)?go_snapshot:cacti;
       for(let i=0;i<MAX_CACTI;i++){
         if(!obs[i].active) continue;
-        if(obs[i].x>=SCREEN_W) continue;
+        if(obs[i].x>=126) continue;
         const type=obs[i].type;
         if(type<=CT_TRIPLE){
           const cy=GROUND_Y-CACTUS_SPRITE_H[type];
@@ -1207,12 +1333,24 @@ function render_frame(){
       if(page===1) draw_text(40,"DINO RUN");
     }
     if(state===STATE_GAMEOVER){
-      if(page===1||page===2) draw_text_paged(37,"GAME OVER",page,2);
-      if((page===3||page===4)&&(game_over_flash&0x10)) blit_sprite(page,55,24,REFRESH_ICON);
+      const go_txt="GAME OVER";
+      for(let k=0;k<9;k++){
+        const t=game_over_flash-k*3;
+        if(t<0) continue;
+        let dy=0;
+        if(t<=3) dy=-6+t*2;
+        else if(t===4) dy=1;
+        if(go_txt[k]===" ") continue;
+        draw_char_at(page,37+k*6,10+dy,go_txt[k]);
+      }
+      if(game_over_flash>=36&&((game_over_flash%20)<14)){
+        if(page===3||page===4) blit_sprite(page,55,24,REFRESH_ICON);
+      }
     }
+    draw_frame_border(page);
     paintPage(page);
   }
-  if(state===STATE_BOOT) boot_flash=(boot_flash+1)&0xFF;
+  if(state===STATE_BOOT){ boot_flash=(boot_flash+1)&0xFF; if(boot_warm<8){ boot_warm++; } else { boot_anim++; if(boot_anim>=140) boot_anim=0; } }
   if(state===STATE_GAMEOVER) game_over_flash=(game_over_flash+1)&0xFF;
 }
 function paintPage(page){
@@ -1316,6 +1454,7 @@ function boot(){
   reset_game();
   state=STATE_BOOT;
   boot_flash=0;
+  boot_anim=0;
   score_tenths=0;
 }
 function loop(){
@@ -1531,3 +1670,4 @@ function viewImg(img){
 </script>
 </body>
 </html>
+
